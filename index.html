@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Ocean King - Fish Shooter</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; touch-action: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #021124; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fff; }
+    #game-container { position: relative; width: 100%; height: 85vh; min-height: 500px; }
+    #gameCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+    .hud-top { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+    .hud-pill { pointer-events: auto; display: flex; align-items: center; gap: 8px; background: rgba(5, 22, 46, 0.78); border: 1px solid rgba(255, 200, 70, 0.45); border-radius: 999px; padding: 6px 14px; backdrop-filter: blur(6px); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+    .hud-pill .label { font-size: 11px; color: #9ec5ff; letter-spacing: 0.6px; }
+    .hud-pill .value { font-size: 16px; font-weight: 700; color: #ffd15c; }
+    #refill-btn { width: 22px; height: 22px; border-radius: 50%; border: none; background: #28a745; color: #fff; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+    .hud-bottom { position: absolute; bottom: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+    .control-group, .bet-controls { pointer-events: auto; display: flex; align-items: center; gap: 8px; }
+    .action-btn { padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(100, 190, 255, 0.5); background: rgba(8, 35, 70, 0.85); color: #cde6ff; font-weight: 700; font-size: 12px; cursor: pointer; transition: all 0.15s ease; }
+    .action-btn.active { background: linear-gradient(135deg, #ff9900, #ff5500); color: #fff; border-color: #ffd15c; box-shadow: 0 0 12px rgba(255, 140, 0, 0.6); }
+    .bet-controls { background: rgba(5, 22, 46, 0.85); border: 1px solid rgba(255, 200, 70, 0.45); border-radius: 12px; padding: 4px 8px; }
+    .bet-btn { width: 32px; height: 32px; border-radius: 8px; border: none; background: #17457a; color: #fff; font-size: 18px; font-weight: bold; cursor: pointer; }
+    .bet-display { display: flex; flex-direction: column; align-items: center; min-width: 48px; }
+    .bet-display .label { font-size: 9px; color: #9ec5ff; }
+    .bet-display #bet-val { font-size: 15px; font-weight: 700; color: #ffd15c; }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    <div class="hud-top">
+      <div class="hud-pill balance-pill">
+        <span class="label">BALANCE</span>
+        <span id="balance-val" class="value">10,000</span>
+        <button id="refill-btn" title="Refill Coins">+</button>
+      </div>
+      <div class="hud-pill win-pill">
+        <span class="label">LAST WIN</span>
+        <span id="last-win-val" class="value">0</span>
+      </div>
+    </div>
+    <div class="hud-bottom">
+      <div class="control-group">
+        <button id="auto-btn" class="action-btn">AUTO</button>
+        <button id="lock-btn" class="action-btn">LOCK</button>
+      </div>
+      <div class="bet-controls">
+        <button id="bet-minus" class="bet-btn">-</button>
+        <div class="bet-display">
+          <span class="label">BET</span>
+          <span id="bet-val">10</span>
+        </div>
+        <button id="bet-plus" class="bet-btn">+</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const container = document.getElementById('game-container');
+    const balanceEl = document.getElementById('balance-val');
+    const lastWinEl = document.getElementById('last-win-val');
+    const betEl = document.getElementById('bet-val');
+    const autoBtn = document.getElementById('auto-btn');
+    const lockBtn = document.getElementById('lock-btn');
+    const betMinusBtn = document.getElementById('bet-minus');
+    const betPlusBtn = document.getElementById('bet-plus');
+    const refillBtn = document.getElementById('refill-btn');
+
+    const BET_LEVELS = [10, 20, 50, 100, 200, 500];
+    let betIndex = 0;
+    let balance = Number(localStorage.getItem('fish_balance')) || 10000;
+    let autoFire = false;
+    let lockMode = false;
+    let lockedFish = null;
+
+    let width = 0, height = 0;
+    let pointer = { x: 0, y: 0, down: false };
+    let cannon = { x: 0, y: 0, angle: -Math.PI / 2, recoil: 0 };
+    let lastShotTime = 0;
+    const SHOT_COOLDOWN = 160;
+
+    const bullets = [], fishes = [], nets = [], particles = [], floatingTexts = [], bubbles = [];
+    const FISH_TYPES = [
+      { name: 'Clownfish', radius: 18, speed: 2.1, mult: 2, hp: 1, color: '#ff7b29', stripe: '#fff' },
+      { name: 'Blue Tang', radius: 22, speed: 1.8, mult: 4, hp: 2, color: '#1e90ff', stripe: '#ffd700' },
+      { name: 'Puffer', radius: 26, speed: 1.4, mult: 8, hp: 3, color: '#f4d03f', stripe: '#d35400' },
+      { name: 'Lionfish', radius: 30, speed: 1.5, mult: 15, hp: 5, color: '#e74c3c', stripe: '#f9e79f' },
+      { name: 'Golden Koi', radius: 36, speed: 1.2, mult: 30, hp: 8, color: '#f39c12', stripe: '#fff5b8' },
+      { name: 'Mega Shark', radius: 54, speed: 0.9, mult: 80, hp: 18, color: '#5dade2', stripe: '#1b4f72', boss: true }
+    ];
+
+    function resize() {
+      width = canvas.width = container.clientWidth;
+      height = canvas.height = container.clientHeight;
+      cannon.x = width / 2;
+      cannon.y = height - 28;
+      if (!pointer.x && !pointer.y) { pointer.x = width / 2; pointer.y = height / 2; }
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function updateHUD(lastWin = null) {
+      balanceEl.textContent = balance.toLocaleString();
+      localStorage.setItem('fish_balance', balance);
+      betEl.textContent = BET_LEVELS[betIndex];
+      if (lastWin !== null) lastWinEl.textContent = lastWin.toLocaleString();
+    }
+    updateHUD();
+
+    betMinusBtn.onclick = () => { if (betIndex > 0) betIndex--; updateHUD(); };
+    betPlusBtn.onclick = () => { if (betIndex < BET_LEVELS.length - 1) betIndex++; updateHUD(); };
+    refillBtn.onclick = () => { balance += 5000; updateHUD(); };
+    autoBtn.onclick = () => { autoFire = !autoFire; autoBtn.classList.toggle('active', autoFire); };
+    lockBtn.onclick = () => { lockMode = !lockMode; if (!lockMode) lockedFish = null; lockBtn.classList.toggle('active', lockMode); };
+
+    function setPointer(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = clientX - rect.left;
+      pointer.y = clientY - rect.top;
+    }
+    canvas.addEventListener('pointerdown', (e) => {
+      pointer.down = true;
+      setPointer(e.clientX, e.clientY);
+      if (lockMode) {
+        lockedFish = fishes.find(f => Math.hypot(f.x - pointer.x, f.y - pointer.y) <= f.radius + 15) || null;
+      }
+    });
+    canvas.addEventListener('pointermove', (e) => setPointer(e.clientX, e.clientY));
+    window.addEventListener('pointerup', () => { pointer.down = false; });
+
+    for (let i = 0; i < 28; i++) {
+      bubbles.push({ x: Math.random() * width, y: Math.random() * height, r: 2 + Math.random() * 5, s: 0.4 + Math.random() * 0.8 });
+    }
+
+    function spawnFish() {
+      if (fishes.length >= 18) return;
+      const roll = Math.random();
+      let type = FISH_TYPES[0];
+      if (roll > 0.95) type = FISH_TYPES[5];
+      else if (roll > 0.85) type = FISH_TYPES[4];
+      else if (roll > 0.70) type = FISH_TYPES[3];
+      else if (roll > 0.50) type = FISH_TYPES[2];
+      else if (roll > 0.25) type = FISH_TYPES[1];
+
+      const fromLeft = Math.random() < 0.5;
+      fishes.push({
+        ...type,
+        x: fromLeft ? -type.radius * 2 : width + type.radius * 2,
+        y: 70 + Math.random() * (height - 170),
+        vx: (fromLeft ? 1 : -1) * type.speed * (0.85 + Math.random() * 0.3),
+        vy: (Math.random() - 0.5) * 0.5,
+        phase: Math.random() * Math.PI * 2,
+        hitFlash: 0
+      });
+    }
+
+    function shoot(now) {
+      if (now - lastShotTime < SHOT_COOLDOWN) return;
+      const bet = BET_LEVELS[betIndex];
+      if (balance < bet) { autoFire = false; autoBtn.classList.remove('active'); return; }
+      lastShotTime = now;
+      balance -= bet;
+      updateHUD();
+      cannon.recoil = 10;
+      const speed = 13;
+      bullets.push({
+        x: cannon.x + Math.cos(cannon.angle) * 34,
+        y: cannon.y + Math.sin(cannon.angle) * 34,
+        vx: Math.cos(cannon.angle) * speed,
+        vy: Math.sin(cannon.angle) * speed,
+        bet
+      });
+    }
+
+    function spawnWinEffects(x, y, amount, color) {
+      floatingTexts.push({ x, y, text: `+${amount}`, life: 1, color: '#ffd15c' });
+      for (let i = 0; i < 14; i++) {
+        const a = (Math.PI * 2 * i) / 14, sp = 1.5 + Math.random() * 3;
+        particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, color });
+      }
+    }
+
+    function drawBackground() {
+      const grad = ctx.createLinearGradient(0, 0, 0, height);
+      grad.addColorStop(0, '#042a4f'); grad.addColorStop(0.5, '#031d38'); grad.addColorStop(1, '#010d1c');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = 'rgba(180, 230, 255, 0.18)';
+      for (const b of bubbles) {
+        b.y -= b.s;
+        if (b.y < -10) { b.y = height + 10; b.x = Math.random() * width; }
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    function drawFish(f, time) {
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      if (f.vx < 0) ctx.scale(-1, 1);
+      const wag = Math.sin(time * 0.008 + f.phase) * 0.22;
+      ctx.save(); ctx.translate(-f.radius * 0.85, 0); ctx.rotate(wag);
+      ctx.fillStyle = f.hitFlash > 0 ? '#ffffff' : f.stripe;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-f.radius * 0.65, -f.radius * 0.45); ctx.lineTo(-f.radius * 0.65, f.radius * 0.45); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = f.hitFlash > 0 ? '#ffffff' : f.color;
+      ctx.beginPath(); ctx.ellipse(0, 0, f.radius, f.radius * 0.62, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(f.radius * 0.48, -f.radius * 0.14, f.radius * 0.14, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(f.radius * 0.52, -f.radius * 0.14, f.radius * 0.07, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      if (f.boss || f.mult >= 15) {
+        ctx.fillStyle = '#ffd15c'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(`${f.mult}x`, f.x, f.y - f.radius * 0.8);
+      }
+      if (lockedFish === f) {
+        ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(f.x, f.y, f.radius + 8, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    function drawCannon() {
+      ctx.save(); ctx.translate(cannon.x, cannon.y);
+      ctx.fillStyle = '#173f6e'; ctx.beginPath(); ctx.arc(0, 0, 28, Math.PI, 0); ctx.fill();
+      ctx.strokeStyle = '#ffd15c'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.rotate(cannon.angle);
+      const r = -cannon.recoil;
+      ctx.fillStyle = '#f39c12'; ctx.fillRect(r, -8, 40, 16);
+      ctx.fillStyle = '#ffd15c'; ctx.fillRect(r + 32, -10, 10, 20);
+      ctx.restore();
+    }
+
+    function loop(now) {
+      drawBackground();
+      if (Math.random() < 0.03) spawnFish();
+      if (lockedFish && fishes.includes(lockedFish)) {
+        cannon.angle = Math.atan2(lockedFish.y - cannon.y, lockedFish.x - cannon.x);
+      } else {
+        lockedFish = null;
+        cannon.angle = Math.atan2(pointer.y - cannon.y, pointer.x - cannon.x);
+      }
+      if (cannon.angle > -0.15 && cannon.angle < Math.PI / 2) cannon.angle = -0.15;
+      if (cannon.angle >= Math.PI / 2) cannon.angle = -Math.PI + 0.15;
+      if (cannon.recoil > 0) cannon.recoil *= 0.8;
+      if (pointer.down || autoFire) shoot(now);
+
+      for (let i = fishes.length - 1; i >= 0; i--) {
+        const f = fishes[i];
+        f.x += f.vx; f.y += f.vy + Math.sin(now * 0.003 + f.phase) * 0.35;
+        if (f.hitFlash > 0) f.hitFlash--;
+        if (f.x < -f.radius * 3 || f.x > width + f.radius * 3) {
+          if (lockedFish === f) lockedFish = null;
+          fishes.splice(i, 1); continue;
+        }
+        drawFish(f, now);
+      }
+
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.x += b.vx; b.y += b.vy;
+        if (b.x < 0 || b.x > width) b.vx *= -1;
+        if (b.y < 0) b.vy *= -1;
+        if (b.y > height + 20) { bullets.splice(i, 1); continue; }
+        ctx.fillStyle = '#00f0ff'; ctx.beginPath(); ctx.arc(b.x, b.y, 5, 0, Math.PI * 2); ctx.fill();
+        for (let j = fishes.length - 1; j >= 0; j--) {
+          const f = fishes[j];
+          if (Math.hypot(b.x - f.x, b.y - f.y) <= f.radius) {
+            bullets.splice(i, 1);
+            nets.push({ x: b.x, y: b.y, r: 10, life: 1 });
+            f.hp -= 1; f.hitFlash = 4;
+            if (f.hp <= 0) {
+              const win = b.bet * f.mult;
+              balance += win; updateHUD(win);
+              spawnWinEffects(f.x, f.y, win, f.color);
+              if (lockedFish === f) lockedFish = null;
+              fishes.splice(j, 1);
+            }
+            break;
+          }
+        }
+      }
+
+      for (let i = nets.length - 1; i >= 0; i--) {
+        const n = nets[i]; n.r += 2.5; n.life -= 0.08;
+        if (n.life <= 0) { nets.splice(i, 1); continue; }
+        ctx.strokeStyle = `rgba(0, 240, 255, ${n.life})`; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i]; p.x += p.vx; p.y += p.vy; p.life -= 0.03;
+        if (p.life <= 0) { particles.splice(i, 1); continue; }
+        ctx.globalAlpha = p.life; ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        const t = floatingTexts[i]; t.y -= 1.2; t.life -= 0.02;
+        if (t.life <= 0) { floatingTexts.splice(i, 1); continue; }
+        ctx.globalAlpha = t.life; ctx.fillStyle = t.color; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(t.text, t.x, t.y); ctx.globalAlpha = 1;
+      }
+
+      drawCannon();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
